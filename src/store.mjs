@@ -15,11 +15,14 @@ function normalizeState(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("数据文件内容无效");
   }
+  const storedName = typeof input.profile?.name === "string" ? input.profile.name.trim() : "";
+  const profileName =
+    !storedName || storedName === "O 海落云暖暮" ? DEFAULT_PROFILE.name : storedName;
   const state = {
     version: 1,
     nextQuestionId: Number.isSafeInteger(input.nextQuestionId) && input.nextQuestionId > 0 ? input.nextQuestionId : 1,
     profile: {
-      name: typeof input.profile?.name === "string" ? input.profile.name : DEFAULT_PROFILE.name,
+      name: profileName,
       avatar: typeof input.profile?.avatar === "string" ? input.profile.avatar : null,
     },
     questions: Array.isArray(input.questions) ? input.questions.filter((item) => item && typeof item === "object") : [],
@@ -49,7 +52,12 @@ export class JsonStore {
     await mkdir(path.dirname(this.#file), { recursive: true });
     try {
       const raw = await readFile(this.#file, "utf8");
-      this.#state = normalizeState(JSON.parse(raw));
+      const parsed = JSON.parse(raw);
+      this.#state = normalizeState(parsed);
+      // 旧版本默认名字带一个「O 」前缀；读到时顺手迁移成现在的默认名字。
+      if (parsed?.profile?.name !== this.#state.profile.name) {
+        await this.#persist(this.#state);
+      }
     } catch (error) {
       if (error.code !== "ENOENT") {
         throw new Error(`无法读取数据文件 ${this.#file}：${error.message}`);

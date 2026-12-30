@@ -1,5 +1,5 @@
 /**
- * 端到端验收：真实启动 server.mjs，用本机 Chrome 走完访客 → 主人全流程，
+ * 端到端验收：真实启动 server.mjs，用本机 Chrome 走完访客 → 主包全流程，
  * 并检查常见手机宽度没有横向溢出。运行：npm run test:e2e
  */
 import assert from "node:assert/strict";
@@ -19,7 +19,7 @@ const TEST_PASSCODE = "e2e-passcode-4826";
 
 const DIRECT_Q = "这是第一条自由提问，想问问今天过得怎么样？";
 const A4_Q = "主包能不能陪我玩？今晚有空吗？";
-const HIDDEN_Q = "这是只想悄悄给主人看的烦恼";
+const HIDDEN_Q = "这是只想悄悄给主包看的烦恼";
 const B1_PUBLIC_Q = "公开的烦恼也想被听见";
 const A1_Q = "我打喷最近有点迷茫，想请教一下。";
 const C2_Q = "想聊聊认真生活这件事。";
@@ -307,7 +307,7 @@ async function main() {
     page = await context.newPage();
     page.on("pageerror", (error) => pageErrors.push(`pageerror: ${error.message}`));
     page.on("console", (message) => {
-      if (message.type() === "error" && !/Failed to load resource: the server responded with a status of (401|423)/.test(message.text())) {
+      if (message.type() === "error" && !/Failed to load resource: the server responded with a status of (401|423|429)/.test(message.text())) {
         pageErrors.push(`console: ${message.text()}`);
       }
     });
@@ -418,7 +418,7 @@ async function main() {
 
     await page.click("#openBoxBtn");
     await page.waitForSelector("#boxScreen:not([hidden])");
-    assert.equal((await page.locator("#profileName").innerText()).trim(), "O 海落云暖暮");
+    assert.equal((await page.locator("#profileName").innerText()).trim(), "海落云暖暮");
     assert.equal((await page.locator("#viewToggleBtn").innerText()).trim(), "查看");
     const avatarBox = await page.locator("#avatarImage").boundingBox();
     assert.ok(avatarBox && avatarBox.width >= 40 && avatarBox.width <= 48, "头像应小巧（约 44px）");
@@ -430,14 +430,17 @@ async function main() {
     await screenshot("02-ask-direct.png");
     log("第二屏：头像 + 名字、查看按钮、两种提问方式呈现正确");
 
-    // 点击头像只能进入主人口令，不是放大图片。
+    // 点击头像只能进入主包口令，不是放大图片。
     await page.click("#profileButton");
     await page.waitForFunction(() => document.querySelector("#authDialog").open);
     assert.equal(await page.locator("#authDialog img").count(), 0, "点击头像不应打开放大图片");
-    assert.equal((await page.locator("#authTitle").innerText()).trim(), "主人入口");
+    assert.equal((await page.locator("#authTitle").innerText()).trim(), "主包入口");
+    assert.equal(await page.locator("#authDialog .field-label").count(), 0, "口令小字已删除");
+    assert.equal(await page.locator("#passcode").getAttribute("placeholder"), null, "输入框没有口令提示小字");
+    assert.equal((await page.locator("body").innerText()).includes("只属于你"), false, "只属于你文案已替换");
     await page.keyboard.press("Escape");
     await waitForClosed("#authDialog");
-    log("头像不可放大；点击进入主人口令入口");
+    log("头像不可放大；头像入口显示「主包入口」标题，没有口令小字或旧文案");
 
     /* -------------------- 访客：门槛与全部分支文案 -------------------- */
 
@@ -533,7 +536,7 @@ async function main() {
     let visibleTexts = await page.locator("#questionList .question-text").allInnerTexts();
     assert.equal(visibleTexts.length, 6);
     assert.equal(visibleTexts.includes(HIDDEN_Q), false, "访客列表绝不能出现隐藏问题");
-    assert.equal((await page.locator("#questionList").innerText()).includes("归入方向"), false, "访客没有主人管理按钮");
+    assert.equal((await page.locator("#questionList").innerText()).includes("归入方向"), false, "访客没有主包管理按钮");
 
     const directCardGuest = page.locator("#questionList .question-card").filter({ hasText: DIRECT_Q });
     assert.equal((await directCardGuest.locator(".tag--direct").innerText()).trim(), "自由提问");
@@ -557,7 +560,7 @@ async function main() {
     // 响应式检查新建了页面/上下文，但主页面保持不变。
     assert.equal(await page.locator("#listPanel").isVisible(), true);
 
-    /* -------------------- 主人登录与资料修改 -------------------- */
+    /* -------------------- 主包登录与资料修改 -------------------- */
 
     await page.click("#profileButton");
     await page.waitForFunction(() => document.querySelector("#authDialog").open);
@@ -569,37 +572,38 @@ async function main() {
     await page.fill("#passcode", TEST_PASSCODE);
     await page.click("#authSubmit");
     await page.waitForFunction(() => document.querySelector("#studioDialog").open);
-    assert.equal((await page.locator("#studioTitle").innerText()).trim(), "主人设置");
+    assert.equal((await page.locator("#studioTitle").innerText()).trim(), "主包设置");
+    assert.equal((await page.locator("#studioDialog .eyebrow").innerText()).trim(), "主包入口");
     await screenshot("07-owner-studio.png");
-    log("错误口令被拒；正确口令通过头像入口进入主人设置");
+    log("错误口令被拒；正确口令通过头像入口进入主包设置");
 
     await page.setInputFiles("#avatarInput", path.join(ROOT, "public", "assets", "apple-touch-icon.png"));
     await page.waitForFunction(() => document.querySelector("#avatarPreview").src.startsWith("data:image/"));
     assert.match(await page.locator("#avatarFileNote").innerText(), /新头像已选好/);
-    await page.fill("#profileNameInput", "O 新的海落");
+    await page.fill("#profileNameInput", "云暖小海");
     await page.click("#saveProfileBtn");
     await waitForClosed("#studioDialog");
     await waitForToast("已经保存好啦");
-    assert.equal((await page.locator("#profileName").innerText()).trim(), "O 新的海落");
+    assert.equal((await page.locator("#profileName").innerText()).trim(), "云暖小海");
     assert.match(await page.locator("#avatarImage").getAttribute("src"), /^data:image\/webp;base64,/);
     let publicSite = await getJson(`${baseUrl}/api/site`);
-    assert.equal(publicSite.data.profile.name, "O 新的海落");
+    assert.equal(publicSite.data.profile.name, "云暖小海");
     assert.match(publicSite.data.profile.avatar, /^data:image\/webp;base64,/);
     assert.ok(publicSite.data.profile.avatar.length < 700_000, "压缩后的头像不应过大");
-    log("主人上传头像并改名成功，压缩后的头像和名字已持久化");
+    log("主包上传头像并改名成功，压缩后的头像和名字已持久化");
 
     await page.reload({ waitUntil: "networkidle" });
-    assert.equal((await page.locator("#landingSubtitle").innerText()).trim(), "新的海落", "改名后封面小字同步更新");
+    assert.equal((await page.locator("#landingSubtitle").innerText()).trim(), "云暖小海", "改名后封面小字同步更新");
     await page.click("#openBoxBtn");
     await page.waitForSelector("#boxScreen:not([hidden])");
-    assert.equal((await page.locator("#profileName").innerText()).trim(), "O 新的海落");
+    assert.equal((await page.locator("#profileName").innerText()).trim(), "云暖小海");
     assert.match(await page.locator("#avatarImage").getAttribute("src"), /^data:image\/webp;base64,/);
     await page.click("#viewToggleBtn");
     await page.waitForSelector('#questionList[aria-busy="false"] .question-card');
-    assert.equal(await page.locator("#questionList .question-card").count(), 7, "主人可以看到 6 条公开 + 1 条隐藏");
-    log("刷新后头像与改名仍然生效；主人查看列表可看到 7 条（含隐藏）");
+    assert.equal(await page.locator("#questionList .question-card").count(), 7, "主包可以看到 6 条公开 + 1 条隐藏");
+    log("刷新后头像与改名仍然生效；主包查看列表可看到 7 条（含隐藏）");
 
-    /* -------------------- 主人管理：隐藏、解锁门槛、归类 -------------------- */
+    /* -------------------- 主包管理：隐藏、解锁门槛、归类 -------------------- */
 
     const hiddenCard = page.locator("#questionList .question-card").filter({ hasText: HIDDEN_Q });
     assert.equal(await hiddenCard.locator(".tag--hidden").innerText(), "已隐藏");
@@ -609,7 +613,7 @@ async function main() {
     assert.match(await directCardOwner.locator('[data-action="classify"]').innerText(), /归入方向/);
     assert.equal(await page.locator("#questionList .visibility-toggle").count(), 2, "两条 B1 问题各有一个可见性开关");
     await screenshot("08-owner-list.png");
-    log("主人列表：看见隐藏问题与标记，自由提问有「归入方向」，B1 有可见性开关");
+    log("主包列表：看见隐藏问题与标记，自由提问有「归入方向」，B1 有可见性开关");
 
     const publicB1Card = () => page.locator("#questionList .question-card").filter({ hasText: B1_PUBLIC_Q });
     await publicB1Card().locator(".visibility-toggle").click();
@@ -622,9 +626,9 @@ async function main() {
     );
     await waitForToast("已经藏好啦");
     await waitForSite((value) => value.visibleCount === 5);
-    assert.equal((await guestQuestions()).status, 423, "主人藏起一条后公开数量 5 条，访客重新被锁");
+    assert.equal((await guestQuestions()).status, 423, "主包藏起一条后公开数量 5 条，访客重新被锁");
     assert.equal(await publicB1Card().locator(".visibility-toggle").getAttribute("aria-checked"), "true");
-    assert.equal(await page.locator("#questionList .question-card").count(), 7, "主人自己仍能看见全部");
+    assert.equal(await page.locator("#questionList .question-card").count(), 7, "主包自己仍能看见全部");
     await publicB1Card().locator(".visibility-toggle").click();
     await page.waitForFunction(
       (text) =>
@@ -636,7 +640,7 @@ async function main() {
     await waitForToast("重新公开啦");
     await waitForSite((value) => value.visibleCount === 6);
     assert.equal((await guestQuestions()).status, 200);
-    log("B1 可见性开关：藏起后访客 5 条重新上锁，主人仍可见；重新公开后恢复解锁");
+    log("B1 可见性开关：藏起后访客 5 条重新上锁，主包仍可见；重新公开后恢复解锁");
 
     await directCardOwner.locator('[data-action="classify"]').click();
     await page.waitForFunction(() => document.querySelector("#classifyDialog").open);
@@ -670,7 +674,7 @@ async function main() {
     assert.equal(movedPublic.mode, "branch");
     assert.deepEqual(movedPublic.path, ["C", "C2"]);
     await screenshot("10-owner-list-classified.png");
-    log("主人把自由提问逐级归入 C → 2，访客公开接口立即显示归类后的方向");
+    log("主包把自由提问逐级归入 C → 2，访客公开接口立即显示归类后的方向");
 
     // 再打开一次归类浮层：应从当前大方向 C 开始，并可调整到别的大方向。
     await movedCard.locator('[data-action="classify"]').click();
@@ -706,22 +710,22 @@ async function main() {
     );
     log("调整方向浮层从当前分类开始，并支持恢复为自由提问");
 
-    /* -------------------- 头像重置 / 名字恢复 / 退出主人模式 -------------------- */
+    /* -------------------- 头像重置 / 名字恢复 / 退出主包模式 -------------------- */
 
     await page.click("#profileButton");
     await page.waitForFunction(() => document.querySelector("#studioDialog").open);
-    assert.equal(await page.locator("#profileNameInput").inputValue(), "O 新的海落");
+    assert.equal(await page.locator("#profileNameInput").inputValue(), "云暖小海");
     await page.click("#resetAvatarBtn");
     assert.equal(await page.locator("#avatarPreview").getAttribute("src"), "./assets/avatar.jpg");
-    await page.fill("#profileNameInput", "O 海落云暖暮");
+    await page.fill("#profileNameInput", "海落云暖暮");
     await page.click("#saveProfileBtn");
     await waitForClosed("#studioDialog");
     await waitForToast("已经保存好啦");
-    assert.equal((await page.locator("#profileName").innerText()).trim(), "O 海落云暖暮");
+    assert.equal((await page.locator("#profileName").innerText()).trim(), "海落云暖暮");
     assert.equal(await page.locator("#avatarImage").getAttribute("src"), "./assets/avatar.jpg");
     publicSite = await getJson(`${baseUrl}/api/site`);
-    assert.deepEqual(publicSite.data.profile, { name: "O 海落云暖暮", avatar: null });
-    log("主人可以换回默认头像并把名字恢复；站点默认头像仍是提供的图片");
+    assert.deepEqual(publicSite.data.profile, { name: "海落云暖暮", avatar: null });
+    log("主包可以换回默认头像并把名字恢复；站点默认头像仍是提供的图片");
 
     // 再次藏起公开 B1，使公开数回到 5；退出后应立刻回落为访客上锁状态。
     await publicB1Card().locator(".visibility-toggle").click();
@@ -731,7 +735,7 @@ async function main() {
     await page.waitForFunction(() => document.querySelector("#studioDialog").open);
     await page.click("#logoutBtn");
     await waitForClosed("#studioDialog");
-    await waitForToast("已退出主人模式");
+    await waitForToast("已退出主包模式");
     await page.waitForSelector("#askPanel:not([hidden])");
     assert.equal(await page.locator("#viewToggleBtn").innerText(), "查看");
     assert.equal(await page.locator("#questionList").innerText(), "", "退出后必须清空曾加载的含隐藏问题的列表 DOM");
@@ -742,9 +746,9 @@ async function main() {
     assert.equal((await guestQuestions()).status, 423);
     await checkGate("还差 1 个问题");
     await screenshot("11-gate-locked-after-logout.png");
-    log("退出主人模式后列表 DOM 立即清空，公开数不足 6 时访客被重新上锁");
+    log("退出主包模式后列表 DOM 立即清空，公开数不足 6 时访客被重新上锁");
 
-    // 从门槛弹窗也能进入主人口令并直接查看全部问题。
+    // 从门槛弹窗也能进入主包口令并直接查看全部问题。
     await page.click("#viewToggleBtn");
     await page.waitForFunction(() => document.querySelector("#gateDialog").open);
     await page.click("#gateOwnerBtn");
@@ -755,7 +759,53 @@ async function main() {
     await page.waitForSelector('#questionList[aria-busy="false"] .question-card');
     assert.equal(await page.locator("#questionList .question-card").count(), 7);
     assert.equal(await publicB1Card().locator(".visibility-toggle").getAttribute("aria-checked"), "true");
-    log("门槛里的「我是主人」入口也可用口令直接查看全部问题（含低于 6 条时）");
+    log("门槛里的「主包入口」也可用口令直接查看全部问题（含低于 6 条时）");
+
+    // 连续 5 次输错：前 4 次是普通错误提示，第 5 次关闭口令框并弹出指定警告。
+    await page.click("#profileButton");
+    await page.waitForFunction(() => document.querySelector("#studioDialog").open);
+    const logoutResponse = page.waitForResponse(
+      (response) => response.url().endsWith("/api/auth/logout") && response.request().method() === "POST",
+    );
+    await page.click("#logoutBtn");
+    assert.equal((await logoutResponse).status(), 200);
+    await waitForClosed("#studioDialog");
+    await waitForToast("已退出主包模式");
+    await page.waitForSelector("#askPanel:not([hidden])");
+    await page.click("#profileButton");
+    await page.waitForFunction(() => document.querySelector("#authDialog").open);
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      await page.fill("#passcode", `wrong-attempt-${attempt}`);
+      const wrongResponse = page.waitForResponse(
+        (response) => response.url().endsWith("/api/auth/login") && response.request().method() === "POST",
+      );
+      await page.click("#authSubmit");
+      assert.equal((await wrongResponse).status(), 401, `第 ${attempt} 次错误应返回普通 401`);
+      await page.waitForFunction(
+        () =>
+          document.querySelector("#authDialog").open &&
+          document.querySelector("#authError").textContent.includes("口令不对") &&
+          document.querySelector("#authSubmit").textContent === "进入",
+      );
+      assert.equal(await page.locator("#warningDialog").evaluate((dialog) => dialog.open), false);
+    }
+    await page.fill("#passcode", "wrong-attempt-5");
+    const fifthResponse = page.waitForResponse(
+      (response) => response.url().endsWith("/api/auth/login") && response.request().method() === "POST",
+    );
+    await page.click("#authSubmit");
+    assert.equal((await fifthResponse).status(), 429, "第 5 次错误直接返回警告");
+    await page.waitForFunction(() => document.querySelector("#warningDialog").open);
+    assert.equal(
+      (await page.locator("#warningTitle").innerText()).trim(),
+      "不许再试了！互不打扰是基础的礼貌。",
+    );
+    assert.equal(await page.locator("#authDialog").evaluate((dialog) => dialog.open), false, "警告弹出时关闭口令框");
+    await page.screenshot({ path: path.join(SHOTS, "12-five-errors-warning.png") });
+    await page.click("#warningOkBtn");
+    await waitForClosed("#warningDialog");
+    assert.equal((await guestQuestions()).status, 423, "警告测试期间未改变公开问题状态");
+    log("连续五次错误口令：前四次普通提示，第五次弹出指定警告并暂时封禁，不再显示可输入的口令框");
 
     assert.deepEqual(pageErrors, [], `页面存在脚本或网络错误：\n${pageErrors.join("\n")}`);
     await context.close();

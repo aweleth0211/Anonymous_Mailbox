@@ -20,6 +20,7 @@ export const MAX_QUESTION_LENGTH = 500;
 export const MAX_NAME_LENGTH = 24;
 export const MAX_AVATAR_BYTES = 500_000;
 export const MAX_BODY_BYTES = 1_500_000;
+export const LOGIN_ATTEMPTS_WARNING = "不许再试了！互不打扰是基础的礼貌。";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -199,7 +200,7 @@ export function createApp({
   }
 
   const loginLimiter = createLimiter({
-    limit: limits.loginFailures ?? 8,
+    limit: limits.loginFailures ?? 5,
     windowMs: limits.loginWindowMs ?? 15 * 60 * 1000,
   });
   const submitLimiter = createLimiter({
@@ -244,7 +245,7 @@ export function createApp({
         return apiError(
           429,
           "too_many_attempts",
-          "试错太多啦，过一会儿再来吧",
+          LOGIN_ATTEMPTS_WARNING,
           { retryAfter: allowed.retryAfter },
           { "Retry-After": String(allowed.retryAfter || 1) },
         );
@@ -258,6 +259,16 @@ export function createApp({
       if (!verifyPasscode(passcode, passcodeHash)) {
         loginLimiter.consume(ip, now());
         await new Promise((resolve) => setTimeout(resolve, 180));
+        const afterFailure = loginLimiter.check(ip, now());
+        if (!afterFailure.allowed) {
+          return apiError(
+            429,
+            "too_many_attempts",
+            LOGIN_ATTEMPTS_WARNING,
+            { retryAfter: afterFailure.retryAfter },
+            { "Retry-After": String(afterFailure.retryAfter || 1) },
+          );
+        }
         return apiError(401, "wrong_passcode", "口令不对，再想想");
       }
       loginLimiter.reset(ip);
@@ -369,7 +380,7 @@ export function createApp({
 
     const adminQuestionMatch = /^\/api\/admin\/questions\/(\d+)$/.exec(pathname);
     if (adminQuestionMatch && method === "PATCH") {
-      if (!owner) return apiError(401, "owner_required", "需要主人口令");
+      if (!owner) return apiError(401, "owner_required", "需要主包口令");
       const id = Number(adminQuestionMatch[1]);
       const parsed = await readJson(request);
       if (parsed.error) return parsed.error;
@@ -432,7 +443,7 @@ export function createApp({
     }
 
     if (pathname === "/api/admin/profile" && method === "PATCH") {
-      if (!owner) return apiError(401, "owner_required", "需要主人口令");
+      if (!owner) return apiError(401, "owner_required", "需要主包口令");
       const parsed = await readJson(request);
       if (parsed.error) return parsed.error;
       const { data } = parsed;

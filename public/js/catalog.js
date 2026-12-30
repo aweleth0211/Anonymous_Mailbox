@@ -5,7 +5,7 @@
 export const UNLOCK_THRESHOLD = 6;
 
 export const DEFAULT_PROFILE = Object.freeze({
-  name: "O 海落云暖暮",
+  name: "海落云暖暮",
   avatar: null,
 });
 

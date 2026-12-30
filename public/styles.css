@@ -1551,6 +1551,10 @@ button.trail-step:hover {
   width: min(94vw, 430px);
 }
 
+#warningDialog {
+  width: min(88vw, 365px);
+}
+
 .dialog::backdrop {
   background: rgba(34, 54, 40, 0.4);
   backdrop-filter: blur(6px);
@@ -1708,6 +1712,49 @@ button.trail-step:hover {
   color: #804158;
 }
 
+/* 五次错误后的警告弹窗 */
+
+.sheet--warning {
+  padding: 28px 24px 23px;
+  text-align: center;
+}
+
+.warning-seal {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 15px;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 30%, #fffdfd 0%, #fbe6ed 48%, #f4ccda 100%);
+  color: #a45771;
+  box-shadow:
+    0 15px 25px -16px rgba(167, 91, 116, 0.58),
+    inset 0 1px 0 #ffffff;
+}
+
+.warning-seal .icon {
+  width: 26px;
+  height: 26px;
+  stroke-width: 1.8;
+}
+
+.sheet--warning h2 {
+  margin: 0 0 21px;
+  color: #573c46;
+  font-family: var(--font-body);
+  font-size: 17.5px;
+  font-weight: 700;
+  line-height: 1.8;
+  letter-spacing: 0.015em;
+  text-wrap: balance;
+}
+
+.sheet--warning h2 span {
+  display: inline-block;
+}
+
 /* 表单基础 */
 
 .field-label {
@@ -1854,7 +1901,7 @@ button.trail-step:hover {
   animation: shake 0.34s ease;
 }
 
-/* 主人设置 */
+/* 主包设置 */
 
 .avatar-editor {
   display: flex;

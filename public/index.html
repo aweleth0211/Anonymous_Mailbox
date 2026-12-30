@@ -45,6 +45,10 @@
       <symbol id="icon-refresh" viewBox="0 0 24 24">
         <path d="M20 7v5h-5M4 17v-5h5M18.2 9.2A7 7 0 0 0 6 7.5L4 12M5.8 14.8A7 7 0 0 0 18 16.5l2-4.5" />
       </symbol>
+      <symbol id="icon-alert" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7.5v5.5M12 16.4v.1" />
+      </symbol>
     </svg>
 
     <div class="app" id="app">
@@ -80,7 +84,7 @@
       <!-- 第二屏：提问 / 查看 -->
       <section class="screen screen--box" id="boxScreen" aria-label="匿名提问箱" tabindex="-1" hidden>
         <header class="topbar">
-          <button class="profile-button" id="profileButton" type="button" aria-label="主人入口">
+          <button class="profile-button" id="profileButton" type="button" aria-label="主包入口">
             <span class="avatar-frame">
               <img
                 class="avatar"
@@ -92,7 +96,7 @@
                 draggable="false"
               >
             </span>
-            <span class="profile-name" id="profileName">O 海落云暖暮</span>
+            <span class="profile-name" id="profileName">海落云暖暮</span>
           </button>
           <button class="pill-button" id="viewToggleBtn" type="button">查看</button>
         </header>
@@ -210,23 +214,22 @@
         <h2 id="gateTitle">还差 1 个问题</h2>
         <p class="gate-text" id="gateText">五个问题以内暂不开放查看，再等等吧。</p>
         <button class="text-btn gate-owner-btn" id="gateOwnerBtn" type="button">
-          我是主人，输入口令
+          主包入口
         </button>
       </div>
     </dialog>
 
-    <!-- 主人口令 -->
+    <!-- 主包入口 -->
     <dialog class="dialog" id="authDialog" aria-labelledby="authTitle">
       <div class="sheet sheet--auth">
         <button class="dialog-close" type="button" data-close-dialog aria-label="关闭">
           <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
         </button>
         <div class="dialog-heading">
-          <p class="eyebrow">只属于你</p>
-          <h2 id="authTitle">主人入口</h2>
+          <h2 id="authTitle">主包入口</h2>
         </div>
         <form id="authForm" novalidate>
-          <label class="field-label" for="passcode">口令</label>
+          <label class="sr-only" for="passcode">口令</label>
           <div class="field-wrap">
             <input
               class="text-input text-input--password"
@@ -234,7 +237,6 @@
               name="passcode"
               type="password"
               maxlength="128"
-              placeholder="请输入口令"
               autocomplete="current-password"
               spellcheck="false"
             >
@@ -246,15 +248,15 @@
       </div>
     </dialog>
 
-    <!-- 主人设置头像、名字 -->
+    <!-- 主包设置头像、名字 -->
     <dialog class="dialog" id="studioDialog" aria-labelledby="studioTitle">
       <div class="sheet sheet--studio">
         <button class="dialog-close" type="button" data-close-dialog aria-label="关闭">
           <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
         </button>
         <div class="dialog-heading">
-          <p class="eyebrow">只属于你</p>
-          <h2 id="studioTitle">主人设置</h2>
+          <p class="eyebrow">主包入口</p>
+          <h2 id="studioTitle">主包设置</h2>
         </div>
         <form id="profileForm" novalidate>
           <div class="avatar-editor">
@@ -284,20 +286,20 @@
           <p class="form-error" id="profileError" role="alert"></p>
           <div class="studio-actions">
             <button class="primary-btn primary-btn--full" id="saveProfileBtn" type="submit">保存</button>
-            <button class="text-btn logout-btn" id="logoutBtn" type="button">退出主人模式</button>
+            <button class="text-btn logout-btn" id="logoutBtn" type="button">退出主包模式</button>
           </div>
         </form>
       </div>
     </dialog>
 
-    <!-- 主人给问题归类 -->
+    <!-- 主包给问题归类 -->
     <dialog class="dialog" id="classifyDialog" aria-labelledby="classifyTitle">
       <div class="sheet sheet--classify">
         <button class="dialog-close" type="button" data-close-dialog aria-label="关闭">
           <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
         </button>
         <div class="dialog-heading">
-          <p class="eyebrow">主人归类</p>
+          <p class="eyebrow">主包归类</p>
           <h2 id="classifyTitle">归入哪个方向？</h2>
         </div>
         <blockquote class="classify-quote" id="classifyQuestion"></blockquote>
@@ -307,6 +309,17 @@
         <div class="classify-footer" id="classifyFooter" hidden>
           <button class="text-btn" id="classifyToDirectBtn" type="button" hidden>改为自由提问</button>
         </div>
+      </div>
+    </dialog>
+
+    <!-- 连续五次口令错误后的警告 -->
+    <dialog class="dialog" id="warningDialog" aria-labelledby="warningTitle" role="alertdialog">
+      <div class="sheet sheet--warning">
+        <div class="warning-seal" aria-hidden="true">
+          <svg class="icon"><use href="#icon-alert"></use></svg>
+        </div>
+        <h2 id="warningTitle"><span>不许再试了！</span><span>互不打扰是基础的礼貌。</span></h2>
+        <button class="primary-btn primary-btn--full" id="warningOkBtn" type="button">知道了</button>
       </div>
     </dialog>
 

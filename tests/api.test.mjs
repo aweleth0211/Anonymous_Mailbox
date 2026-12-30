@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -13,7 +13,7 @@ const PASSCODE_HASH = hashPasscode(PASSCODE);
 const SECRET = "test-session-secret-".padEnd(56, "x");
 
 const DIRECT = "我有一个自由提问：最近还好吗？";
-const HIDDEN_TEXT = "这是只想悄悄给主人看的烦恼";
+const HIDDEN_TEXT = "这是只想悄悄给主包看的烦恼";
 
 function createTestApp({ store = new MemoryStore(), limits, clock, ...rest } = {}) {
   const time = clock || { value: Date.now() };
@@ -81,7 +81,7 @@ test("初始站点是空的，访客在前 5 条以内看不到任何问题", as
   const siteResponse = await call(app, "/api/site");
   assert.equal(siteResponse.status, 200);
   assert.deepEqual(await json(siteResponse), {
-    profile: { name: "O 海落云暖暮", avatar: null },
+    profile: { name: "海落云暖暮", avatar: null },
     visibleCount: 0,
     threshold: 6,
     unlocked: false,
@@ -155,7 +155,7 @@ test("自由提问和分支提问会保存；恰好第 6 条公开问题时才�
   assert.equal(state.questions[0].text, DIRECT);
 });
 
-test("主人口令：错误被拒绝，正确后 HttpOnly 会话可查看隐藏问题与未解锁问题", async () => {
+test("主包口令：错误被拒绝，正确后 HttpOnly 会话可查看隐藏问题与未解锁问题", async () => {
   const { app } = createTestApp();
   await submit(app, DIRECT);
   await submit(app, HIDDEN_TEXT, ["B", "B1"], true);
@@ -204,7 +204,7 @@ test("会话签名、过期与退出", async () => {
   assert.equal((await json(await call(app, "/api/site", { cookie: fresh.cookie }))).owner, true, "无状态令牌只在过期前有效");
 });
 
-test("仅主人可修改头像与名字；校验数据后持久化", async () => {
+test("仅主包可修改头像与名字；校验数据后持久化", async () => {
   const { app, store } = createTestApp();
   const guest = await call(app, "/api/admin/profile", { method: "PATCH", body: { name: "路人甲" } });
   assert.equal(guest.status, 401);
@@ -251,7 +251,7 @@ test("仅主人可修改头像与名字；校验数据后持久化", async () =>
   assert.equal((await store.read()).profile.avatar, null);
 });
 
-test("仅主人可把自由提问归入分支、换方向、隐藏或恢复公开", async () => {
+test("仅主包可把自由提问归入分支、换方向、隐藏或恢复公开", async () => {
   const { app, store } = createTestApp();
   for (const text of [DIRECT, "二", "三", "四", "五"]) await submit(app, text);
   await submit(app, HIDDEN_TEXT, ["B", "B1"], true);
@@ -342,7 +342,7 @@ test("仅主人可把自由提问归入分支、换方向、隐藏或恢复公�
   assert.deepEqual((await store.read()).questions[0].path, []);
 });
 
-test("公开问题达到 6 条后，主人归类结果会立即反映在访客问题列表", async () => {
+test("公开问题达到 6 条后，主包归类结果会立即反映在访客问题列表", async () => {
   const { app } = createTestApp();
   for (let i = 0; i < 6; i += 1) {
     if (i === 0) await submit(app, DIRECT);
@@ -368,11 +368,10 @@ test("登录暴力尝试与匿名投稿都有频率限制", async () => {
     clock,
     limits: { loginFailures: 2, loginWindowMs: 60_000, submissions: 2, submitWindowMs: 60_000 },
   });
-  for (let i = 0; i < 2; i += 1) {
-    assert.equal((await login(limited.app, "wrong")).response.status, 401);
-  }
+  assert.equal((await login(limited.app, "wrong")).response.status, 401);
   let blocked = await login(limited.app, "wrong");
   assert.equal(blocked.response.status, 429);
+  assert.equal((await json(blocked.response)).message, "不许再试了！互不打扰是基础的礼貌。");
   assert.ok(Number(blocked.response.headers.get("retry-after")) > 0);
   blocked = await login(limited.app, PASSCODE);
   assert.equal(blocked.response.status, 429, "被限流期间即使口令正确也先等待");
@@ -385,6 +384,35 @@ test("登录暴力尝试与匿名投稿都有频率限制", async () => {
   const tooMany = await submit(limited.app, "第三条");
   assert.equal(tooMany.status, 429);
   assert.ok(Number(tooMany.headers.get("retry-after")) > 0);
+});
+
+test("连续输入五次错误口令会返回指定警告并暂时不能再试", async () => {
+  const clock = { value: Date.now() };
+  const { app } = createTestApp({ clock });
+  const warning = "不许再试了！互不打扰是基础的礼貌。";
+
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    const result = await login(app, `wrong-${attempt}`);
+    assert.equal(result.response.status, 401, `第 ${attempt} 次错误仍是普通提示`);
+    assert.equal((await json(result.response)).error, "wrong_passcode");
+  }
+  const fifth = await login(app, "wrong-5");
+  assert.equal(fifth.response.status, 429);
+  const fifthBody = await json(fifth.response);
+  assert.equal(fifthBody.error, "too_many_attempts");
+  assert.equal(fifthBody.message, warning);
+  assert.ok(fifthBody.retryAfter > 0);
+  assert.ok(Number(fifth.response.headers.get("retry-after")) > 0);
+  assert.equal(fifth.setCookie, "");
+
+  const sixth = await login(app, PASSCODE);
+  assert.equal(sixth.response.status, 429, "警告期间即使输入正确也先等待");
+  assert.equal((await json(sixth.response)).message, warning);
+
+  clock.value += 15 * 60 * 1000 + 1000;
+  const afterWait = await login(app);
+  assert.equal(afterWait.response.status, 200);
+  assert.equal((await json(afterWait.response)).owner, true);
 });
 
 test("非法 JSON、错误类型、过大请求与未知接口都有稳妥的错误响应", async () => {
@@ -450,7 +478,27 @@ test("JSON 存储可重启恢复，并按顺序处理并发更新", async () => 
     assert.equal(new Set(state.questions.map((question) => question.id)).size, 12);
     const raw = JSON.parse(await readFile(file, "utf8"));
     assert.equal(raw.questions.length, 12);
-    assert.equal(raw.profile.name, "O 海落云暖暮");
+    assert.equal(raw.profile.name, "海落云暖暮");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("旧数据里的默认名字「O 海落云暖暮」会自动迁移为「海落云暖暮」", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "mailbox-name-migration-"));
+  const file = path.join(dir, "mailbox.json");
+  try {
+    const legacy = {
+      version: 1,
+      nextQuestionId: 1,
+      profile: { name: "O 海落云暖暮", avatar: null },
+      questions: [],
+    };
+    await writeFile(file, JSON.stringify(legacy), "utf8");
+    const store = await new JsonStore(file).init();
+    assert.equal((await store.read()).profile.name, "海落云暖暮");
+    const persisted = JSON.parse(await readFile(file, "utf8"));
+    assert.equal(persisted.profile.name, "海落云暖暮", "迁移会同时写回数据文件");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

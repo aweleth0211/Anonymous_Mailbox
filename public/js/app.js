@@ -13,6 +13,7 @@ const MAX_LENGTH = 500;
 const MAX_NAME_LENGTH = 24;
 const DEFAULT_AVATAR = "./assets/avatar.jpg";
 const MAX_AVATAR_FILE_BYTES = 12 * 1024 * 1024;
+const LOGIN_WARNING_TEXT = "不许再试了！互不打扰是基础的礼貌。";
 
 const byId = (id) => document.getElementById(id);
 
@@ -76,6 +77,9 @@ const els = {
   classifyError: byId("classifyError"),
   classifyFooter: byId("classifyFooter"),
   classifyToDirectBtn: byId("classifyToDirectBtn"),
+  warningDialog: byId("warningDialog"),
+  warningTitle: byId("warningTitle"),
+  warningOkBtn: byId("warningOkBtn"),
 };
 
 const state = {
@@ -189,9 +193,7 @@ async function refreshSite({ render = true } = {}) {
 }
 
 function taglineFromName(name) {
-  return String(name || DEFAULT_PROFILE.name)
-    .replace(/^[Oo]\s+/u, "")
-    .trim() || String(name || DEFAULT_PROFILE.name);
+  return String(name || DEFAULT_PROFILE.name).trim() || DEFAULT_PROFILE.name;
 }
 
 function renderSite() {
@@ -201,8 +203,8 @@ function renderSite() {
   if (els.avatarImage.getAttribute("src") !== avatar) els.avatarImage.src = avatar;
   els.avatarImage.alt = "";
   els.profileName.textContent = name;
-  els.profileButton.setAttribute("aria-label", owner ? "主人设置" : "主人入口");
-  els.profileButton.title = owner ? "主人设置" : "主人入口";
+  els.profileButton.setAttribute("aria-label", owner ? "主包设置" : "主包入口");
+  els.profileButton.title = owner ? "主包设置" : "主包入口";
   const tagline = taglineFromName(name);
   els.landingSubtitle.textContent = tagline;
   document.title = `匿名提问箱 · ${tagline}`;
@@ -707,7 +709,7 @@ async function toggleQuestionHidden(question, button) {
   }
 }
 
-/* ---------- 主人：口令、资料、归类 ---------- */
+/* ---------- 主包：口令、资料、归类 ---------- */
 
 async function handleUnauthorized(intent) {
   state.questions = [];
@@ -747,6 +749,20 @@ function openAuth(intent) {
   showDialog(els.authDialog, els.passcode);
 }
 
+function openWarning(message) {
+  window.clearTimeout(toastTimer);
+  els.toast.classList.remove("is-visible");
+  const text = message || LOGIN_WARNING_TEXT;
+  els.warningTitle.replaceChildren();
+  const breakAt = text.indexOf("！");
+  if (breakAt > 0 && breakAt < text.length - 1) {
+    els.warningTitle.append(make("span", "", text.slice(0, breakAt + 1)), make("span", "", text.slice(breakAt + 1)));
+  } else {
+    els.warningTitle.append(make("span", "", text));
+  }
+  showDialog(els.warningDialog, els.warningOkBtn);
+}
+
 async function handleAuthSubmit() {
   if (state.authSubmitting) return;
   const passcode = els.passcode.value;
@@ -776,6 +792,12 @@ async function handleAuthSubmit() {
     }
     if (state.authIntent === "studio") openStudio();
     else setBoxView("list");
+    return;
+  }
+
+  if (response.status === 429) {
+    els.authDialog.close();
+    openWarning(response.data?.message || LOGIN_WARNING_TEXT);
     return;
   }
 
@@ -961,10 +983,10 @@ async function handleLogout() {
     if (state.site.unlocked) await fetchQuestions();
     else setBoxView("ask");
   }
-  showToast("已退出主人模式");
+  showToast("已退出主包模式");
 }
 
-/* ---------- 主人：给问题改方向 / 隐藏 ---------- */
+/* ---------- 主包：给问题改方向 / 隐藏 ---------- */
 
 function classifyQuestion() {
   return state.questions.find((question) => question.id === state.classify.questionId) || null;
@@ -1207,6 +1229,7 @@ function bindEvents() {
     updatePasscodeToggle();
     els.authError.textContent = "";
   });
+  els.warningOkBtn.addEventListener("click", () => els.warningDialog.close());
 
   els.avatarInput.addEventListener("change", handleAvatarInput);
   els.resetAvatarBtn.addEventListener("click", resetAvatarDraft);
