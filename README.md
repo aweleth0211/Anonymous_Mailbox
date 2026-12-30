@@ -2,6 +2,10 @@
 
 给「海落云暖暮」做的移动端匿名提问箱。淡绿与浅粉的轻信纸风格，无需注册、无需验证；访客可以直接提问，主包用口令查看全部问题、改头像名字、调整问题和隐藏悄悄话。
 
+**在线访问：** <https://preview-eca1b1225976f531.up.railway.app>  
+**GitHub 仓库：** <https://github.com/aweleth0211/Anonymous_Mailbox>  
+**源代码部署：** Railway 云主机（Node.js 22+ 与持久化磁盘 `data/mailbox.json`），并附可选的 Cloudflare Worker + Durable Object 部署目标。
+
 <p align="center">
   <img src="docs/screenshots/01-landing.png" width="250" alt="封面：匿名提问箱 / 海落云暖暮 / 聊点什么">
   <img src="docs/screenshots/02-ask-direct.png" width="250" alt="自主自由提问">
@@ -127,11 +131,16 @@ Anonymous_Mailbox/
 ├─ src/
 │  ├─ app.mjs              # Web Fetch 风格 API 应用
 │  ├─ auth.mjs             # scrypt 口令哈希、HMAC 会话、Cookie
+│  ├─ webauth.mjs          # Worker 用 Web Crypto PBKDF2 / HMAC 实现
+│  ├─ state.mjs            # 数据结构与旧默认名字迁移
 │  └─ store.mjs            # JSON 持久化与内存测试存储
+├─ worker/index.mjs        # Cloudflare Worker + Durable Object 适配
+├─ wrangler.jsonc          # Worker 静态资源、Durable Object 绑定
 ├─ scripts/                # 生成 .env、口令哈希、演示数据
 ├─ tests/                  # 接口验收 + 真实浏览器端到端验收
 ├─ server.mjs              # 零依赖 Node HTTP 服务（静态文件 + API）
 ├─ docs/screenshots/       # README 截图
+├─ .github/workflows/      # 从 GitHub 公网出口探测线上可用性
 ├─ .env.example
 ├─ package.json
 └─ README.md
@@ -139,6 +148,27 @@ Anonymous_Mailbox/
 
 ## 上线说明
 
-本项目是「静态前端 + Node 后端 + 可写数据文件」的小型全栈应用。**GitHub 仓库保存完整源码，但 GitHub Pages 只能托管静态文件**：它不能接收 `POST /api/questions`、不能持久化新问题，也无法在服务端保管口令校验，所以不能只靠 GitHub Pages 完成全部功能。上线时应把整站运行在支持 Node.js 22+ 且有持久化磁盘（保存 `data/`）的平台上，并设置 `.env` 里的三项私密配置；可参考 `server.mjs` 的 `HOST`、`PORT`、`TRUST_PROXY` 适配容器 / 反向代理。
+### 在线部署（当前使用）
 
-在线地址与 GitHub 仓库地址会在发布后补到本节。
+正式站运行在 Railway 云主机上：把仓库源码放到云主机，在项目目录写入含 `PORT=8080`、`HOST=0.0.0.0`、`OWNER_PASSCODE_HASH`、`SESSION_SECRET`、`TRUST_PROXY=0` 的 `.env`，运行 `node server.mjs` 即可；数据持久化在云主机的 `data/mailbox.json`，重启进程不会丢。现有的 1 条公开问题已从本地数据一起迁移过去。
+
+**GitHub Pages 不够用**：它只能托管静态文件，不能接 `POST /api/questions`、不能保存新问题，也无法在服务端保管口令校验。所以 GitHub 保存完整源码，在线服务必须运行在带 Node.js 22+ 与持久化磁盘的平台上；申请自定义域名后也可以把当前 Railway 服务绑定过去。
+
+### 可选：Cloudflare Worker 部署
+
+仓库自带 `worker/index.mjs` + `wrangler.jsonc`：静态前端由 Workers Static Assets 提供，API 路由到唯一 Durable Object（`MAILBOX`），状态存在 Durable Object 的 SQLite 持久化存储；Worker 用 Web Crypto 的 PBKDF2-SHA256 + HMAC，不依赖 Node 的 `fs`。
+
+```bash
+npm install
+npm run hash-passcode -- --web "你的口令"       # 生成 PBKDF2 哈希填入 .dev.vars
+# .dev.vars 两行：OWNER_PASSCODE_HASH=...  SESSION_SECRET=...
+npx wrangler dev                              # 本机 workerd 验证
+npx wrangler deploy --temporary               # 临时账户 + 60 分钟内认领
+# 认领并 wrangler login 之后：npx wrangler deploy
+```
+
+临时 Worker 由 Wrangler 输出 `workers.dev` 地址与认领链接；认领后资源才会长期保留。注意部分网络（包括当前开发网络）会污染 `workers.dev` 的 DNS，所以正式对外地址使用已验证可从本地网络直接访问的 Railway 云主机。
+
+### 线上检查
+
+可以用仓库的 GitHub Actions 手动触发 [Online availability check](.github/workflows/online-check.yml)，从 GitHub 的公网出口请求正式站的首页、`/api/health`、`/api/site`，确认不是只在本机或同 IP 能打开。

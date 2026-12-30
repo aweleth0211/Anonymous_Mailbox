@@ -1,0 +1,35 @@
+name: Online availability check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Probe public homepage and API
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://preview-eca1b1225976f531.up.railway.app"
+          for path in "/" "/api/health" "/api/site" "/styles.css" "/assets/avatar.jpg"; do
+            code=$(curl -sS --retry 3 --retry-delay 2 --max-time 25 -o /tmp/probe-body -w "%{http_code}" "$BASE$path")
+            echo "$path -> HTTP $code"
+            test "$code" = "200"
+          done
+          curl -fsS --retry 3 --retry-delay 2 --max-time 25 "$BASE/" -o /tmp/home.html
+          grep -q '匿名提问箱' /tmp/home.html
+          grep -q '主包入口' /tmp/home.html
+          curl -fsS --retry 3 --retry-delay 2 --max-time 25 "$BASE/api/site" -o /tmp/site.json
+          python3 - <<'PY'
+          import json
+          site = json.load(open('/tmp/site.json', encoding='utf-8'))
+          assert site['profile']['name'] == '海落云暖暮', site
+          assert site['threshold'] == 6, site
+          print('profile:', site['profile']['name'], '| visibleCount:', site['visibleCount'], '| owner:', site['owner'])
+          PY
+          echo "Online availability check passed from GitHub Actions"
