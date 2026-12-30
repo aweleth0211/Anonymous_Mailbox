@@ -1,0 +1,23 @@
+{
+  "name": "anonymous-mailbox",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "海落云暖暮的移动端匿名提问箱",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs",
+    "setup": "node scripts/setup-env.mjs",
+    "hash-passcode": "node scripts/hash-passcode.mjs",
+    "seed:demo": "node scripts/seed-demo.mjs",
+    "test": "node tests/api.test.mjs",
+    "test:e2e": "node tests/e2e.mjs",
+    "test:all": "node tests/api.test.mjs && node tests/e2e.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}
