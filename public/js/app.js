@@ -10,6 +10,7 @@ import {
 } from "./catalog.js";
 
 const MAX_LENGTH = 500;
+const MAX_ANSWER_LENGTH = 1000;
 const MAX_NAME_LENGTH = 24;
 const DEFAULT_AVATAR = "./assets/avatar.jpg";
 const MAX_AVATAR_FILE_BYTES = 12 * 1024 * 1024;
@@ -48,6 +49,8 @@ const els = {
   branchCounter: byId("branchCounter"),
   branchSubmit: byId("branchSubmit"),
   listCount: byId("listCount"),
+  orderViewTab: byId("orderViewTab"),
+  branchViewTab: byId("branchViewTab"),
   questionList: byId("questionList"),
   toast: byId("toast"),
   gateDialog: byId("gateDialog"),
@@ -77,6 +80,19 @@ const els = {
   classifyError: byId("classifyError"),
   classifyFooter: byId("classifyFooter"),
   classifyToDirectBtn: byId("classifyToDirectBtn"),
+  answerDialog: byId("answerDialog"),
+  answerForm: byId("answerForm"),
+  answerTitle: byId("answerTitle"),
+  answerQuestion: byId("answerQuestion"),
+  answerText: byId("answerText"),
+  answerCounter: byId("answerCounter"),
+  answerError: byId("answerError"),
+  answerSaveBtn: byId("answerSaveBtn"),
+  confirmDialog: byId("confirmDialog"),
+  confirmTitle: byId("confirmTitle"),
+  confirmText: byId("confirmText"),
+  confirmCancelBtn: byId("confirmCancelBtn"),
+  confirmOkBtn: byId("confirmOkBtn"),
   warningDialog: byId("warningDialog"),
   warningTitle: byId("warningTitle"),
   warningOkBtn: byId("warningOkBtn"),
@@ -97,6 +113,7 @@ const state = {
   },
   questions: [],
   ownerList: false,
+  listView: "order",
   submitting: false,
   authIntent: "view",
   authSubmitting: false,
@@ -104,6 +121,8 @@ const state = {
   profileSaving: false,
   loggingOut: false,
   classify: { questionId: null, branchKey: null, saving: false },
+  answer: { questionId: null, saving: false },
+  confirm: { type: null, questionId: null, saving: false },
 };
 
 let toastTimer = 0;
@@ -239,9 +258,27 @@ function setBoxView(view, { scrollTop = true } = {}) {
   if (asking) {
     renderAskMode();
   } else {
+    renderListViewTabs();
     fetchQuestions();
   }
   if (scrollTop) els.boxContent.scrollTop = 0;
+}
+
+function renderListViewTabs() {
+  const order = state.listView === "order";
+  els.orderViewTab.setAttribute("aria-pressed", String(order));
+  els.orderViewTab.classList.toggle("is-active", order);
+  els.branchViewTab.setAttribute("aria-pressed", String(!order));
+  els.branchViewTab.classList.toggle("is-active", !order);
+}
+
+function setListView(view, { focus = false } = {}) {
+  if (view !== "order" && view !== "branch") return;
+  state.listView = view;
+  renderListViewTabs();
+  if (els.questionList.getAttribute("aria-busy") !== "true") renderQuestionList();
+  if (focus) (view === "order" ? els.orderViewTab : els.branchViewTab).focus();
+  els.boxContent.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 /* ---------- 自主自由提问 / 选择方向提问 ---------- */
@@ -602,6 +639,14 @@ function buildRoute(q, info) {
   return route;
 }
 
+function buildAnswerBox(answer) {
+  const box = make("div", "answer-box");
+  const head = make("div", "answer-box__head");
+  head.append(svgIcon("heart"), make("span", "", "主包的回答"));
+  box.append(head, make("p", "answer-box__text", answer.text));
+  return box;
+}
+
 function buildQuestionCard(question, index, owner) {
   const info =
     question.mode === "branch" && isValidBranchPath(question.path) ? labelForPath(question.path) : null;
@@ -623,14 +668,41 @@ function buildQuestionCard(question, index, owner) {
 
   if (info) card.append(buildRoute(question, info));
   card.append(make("p", "question-text", question.text));
+  if (question.answer?.text) card.append(buildAnswerBox(question.answer));
 
   if (owner) {
     const tools = make("div", "question-tools");
+    const actions = make("div", "question-tools__actions");
+
+    const answer = make("button", "tool-btn");
+    answer.type = "button";
+    answer.dataset.action = "answer";
+    answer.append(svgIcon("heart"), make("span", "", question.answer?.text ? "改回答" : "写回答"));
+    actions.append(answer);
+
+    if (question.answer?.text) {
+      const deleteAnswer = make("button", "tool-btn tool-btn--danger");
+      deleteAnswer.type = "button";
+      deleteAnswer.dataset.action = "delete-answer";
+      deleteAnswer.append(svgIcon("close"), make("span", "", "删除回答"));
+      actions.append(deleteAnswer);
+      const lineBreak = make("span", "question-tools__break");
+      lineBreak.setAttribute("aria-hidden", "true");
+      actions.append(lineBreak);
+    }
+
     const classify = make("button", "tool-btn");
     classify.type = "button";
     classify.dataset.action = "classify";
     classify.append(svgIcon("pen"), make("span", "", info ? "调整方向" : "归入方向"));
-    tools.append(classify);
+    actions.append(classify);
+
+    const remove = make("button", "tool-btn tool-btn--danger");
+    remove.type = "button";
+    remove.dataset.action = "delete-question";
+    remove.append(svgIcon("close"), make("span", "", "删除"));
+    actions.append(remove);
+    tools.append(actions);
 
     if (info && info.leafKey === HIDE_ELIGIBLE_LEAF) {
       const toggle = make("button", "visibility-toggle");
@@ -659,9 +731,46 @@ function buildEmptyState(owner) {
   return empty;
 }
 
+function buildBranchGroups(questions) {
+  const groups = [];
+  const isGrouped = (question) => question.mode === "branch" && isValidBranchPath(question.path);
+  for (const branch of BRANCHES) {
+    const items = questions
+      .filter((question) => isGrouped(question) && question.path[0] === branch.key)
+      .sort((a, b) => a.path[1].localeCompare(b.path[1]) || a.id - b.id);
+    if (items.length) {
+      groups.push({ key: branch.key, mark: branch.key, label: branch.label, items });
+    }
+  }
+  const directItems = questions.filter((question) => !isGrouped(question)).sort((a, b) => a.id - b.id);
+  if (directItems.length) {
+    groups.push({ key: "direct", mark: "自", label: "自由提问", items: directItems });
+  }
+  return groups;
+}
+
+function buildQuestionGroup(group, startIndex, owner) {
+  const section = make("section", "question-group");
+  section.dataset.group = group.key;
+  const header = make("div", "question-group__header");
+  const line = make("span", "question-group__line");
+  line.setAttribute("aria-hidden", "true");
+  header.append(
+    make("span", "question-group__mark", group.mark),
+    make("span", "question-group__label", group.label),
+    line,
+    make("span", "question-group__count", `${group.items.length} 条`),
+  );
+  const cards = make("div", "question-group__cards");
+  group.items.forEach((question, index) => cards.append(buildQuestionCard(question, startIndex + index, owner)));
+  section.append(header, cards);
+  return section;
+}
+
 function renderQuestionList() {
   els.questionList.setAttribute("aria-busy", "false");
-  const questions = [...state.questions].sort((a, b) => b.id - a.id);
+  renderListViewTabs();
+  const questions = [...state.questions].sort((a, b) => a.id - b.id);
   els.listCount.hidden = false;
   els.listCount.textContent = `${questions.length} 条`;
   els.questionList.replaceChildren();
@@ -670,7 +779,15 @@ function renderQuestionList() {
     return;
   }
   const fragment = document.createDocumentFragment();
-  questions.forEach((question, index) => fragment.append(buildQuestionCard(question, index, state.ownerList)));
+  if (state.listView === "branch") {
+    let cardIndex = 0;
+    for (const group of buildBranchGroups(questions)) {
+      fragment.append(buildQuestionGroup(group, cardIndex, state.ownerList));
+      cardIndex += group.items.length;
+    }
+  } else {
+    questions.forEach((question, index) => fragment.append(buildQuestionCard(question, index, state.ownerList)));
+  }
   els.questionList.append(fragment);
 }
 
@@ -706,6 +823,163 @@ async function toggleQuestionHidden(question, button) {
   } else {
     button.disabled = false;
     showToast(response.data?.message || "没有改成功，再试一次");
+  }
+}
+
+/* ---------- 主包：回答与删除 ---------- */
+
+function currentAnswerQuestion() {
+  return state.questions.find((question) => question.id === state.answer.questionId) || null;
+}
+
+function refreshAnswerUI() {
+  const length = els.answerText.value.length;
+  els.answerCounter.textContent = `${length} / ${MAX_ANSWER_LENGTH}`;
+  els.answerCounter.classList.toggle("is-near-limit", length >= MAX_ANSWER_LENGTH - 80);
+  els.answerSaveBtn.disabled = state.answer.saving || els.answerText.value.trim().length === 0;
+}
+
+function openAnswerDialog(question) {
+  state.answer.questionId = question.id;
+  state.answer.saving = false;
+  const editing = Boolean(question.answer?.text);
+  els.answerTitle.textContent = editing ? "改回答" : "写回答";
+  els.answerQuestion.textContent = `“${question.text}”`;
+  els.answerText.value = question.answer?.text || "";
+  els.answerError.textContent = "";
+  els.answerSaveBtn.textContent = editing ? "保存修改" : "保存回答";
+  els.answerSaveBtn.disabled = false;
+  refreshAnswerUI();
+  showDialog(els.answerDialog, els.answerText);
+}
+
+async function handleAnswerSubmit() {
+  if (state.answer.saving) return;
+  const question = currentAnswerQuestion();
+  if (!question) {
+    els.answerDialog.close();
+    return;
+  }
+  const text = els.answerText.value.replace(/\r\n?/g, "\n").trim();
+  els.answerError.textContent = "";
+  if (!text) {
+    els.answerError.textContent = "还没有写下回答哦";
+    els.answerText.focus();
+    shake(els.answerDialog.querySelector(".sheet"));
+    return;
+  }
+  if (text.length > MAX_ANSWER_LENGTH) {
+    els.answerError.textContent = `回答最多 ${MAX_ANSWER_LENGTH} 个字`;
+    els.answerText.focus();
+    return;
+  }
+
+  const editing = Boolean(question.answer?.text);
+  state.answer.saving = true;
+  els.answerSaveBtn.disabled = true;
+  els.answerSaveBtn.textContent = "保存中…";
+  const response = await api(`/api/admin/questions/${question.id}/answer`, {
+    method: "PUT",
+    body: { text },
+  });
+  state.answer.saving = false;
+
+  if (response.ok) {
+    replaceQuestion(response.data.question);
+    state.site.visibleCount = Number(response.data.visibleCount ?? state.site.visibleCount);
+    state.site.unlocked = state.site.owner || state.site.visibleCount >= state.site.threshold;
+    renderSite();
+    els.answerDialog.close();
+    const scrollTop = els.boxContent.scrollTop;
+    renderQuestionList();
+    els.boxContent.scrollTop = scrollTop;
+    showToast(editing ? "回答已更新" : "回答已发布");
+    const again = els.questionList.querySelector(
+      `.question-card[data-id="${question.id}"] [data-action="answer"]`,
+    );
+    if (again) again.focus({ preventScroll: true });
+  } else if (response.status === 401) {
+    els.answerDialog.close();
+    await handleUnauthorized("view");
+  } else {
+    els.answerSaveBtn.textContent = editing ? "保存修改" : "保存回答";
+    els.answerError.textContent =
+      response.status === 0 ? "网络开小差了，再试一次" : response.data?.message || "回答没有保存成功，再试一次";
+    refreshAnswerUI();
+    shake(els.answerDialog.querySelector(".sheet"));
+  }
+}
+
+function openConfirm(type, question) {
+  state.confirm.type = type;
+  state.confirm.questionId = question.id;
+  state.confirm.saving = false;
+  if (type === "delete-question") {
+    els.confirmTitle.textContent = "删除这个问题？";
+    els.confirmText.textContent = "问题和回答都会被删除，无法恢复。";
+    els.confirmOkBtn.textContent = "删除问题";
+  } else {
+    els.confirmTitle.textContent = "删除这条回答？";
+    els.confirmText.textContent = "回答会被移除，问题本身会保留。";
+    els.confirmOkBtn.textContent = "删除回答";
+  }
+  els.confirmOkBtn.disabled = false;
+  els.confirmCancelBtn.disabled = false;
+  showDialog(els.confirmDialog, els.confirmCancelBtn);
+}
+
+async function executeConfirm() {
+  if (!state.confirm.type || state.confirm.saving) return;
+  const { type, questionId } = state.confirm;
+  const question = state.questions.find((item) => item.id === questionId);
+  if (!question) {
+    els.confirmDialog.close();
+    return;
+  }
+  state.confirm.saving = true;
+  els.confirmOkBtn.disabled = true;
+  els.confirmCancelBtn.disabled = true;
+  const idleLabel = els.confirmOkBtn.textContent;
+  els.confirmOkBtn.textContent = "处理中…";
+  const response =
+    type === "delete-question"
+      ? await api(`/api/admin/questions/${questionId}`, { method: "DELETE", body: {} })
+      : await api(`/api/admin/questions/${questionId}/answer`, { method: "DELETE", body: {} });
+  state.confirm.saving = false;
+  els.confirmOkBtn.disabled = false;
+  els.confirmCancelBtn.disabled = false;
+  els.confirmOkBtn.textContent = idleLabel;
+
+  if (response.ok) {
+    els.confirmDialog.close();
+    if (type === "delete-question") {
+      state.questions = state.questions.filter((item) => item.id !== questionId);
+      state.site.visibleCount = Number(response.data.visibleCount ?? state.site.visibleCount);
+      state.site.unlocked = state.site.owner || state.site.visibleCount >= state.site.threshold;
+      renderSite();
+      const scrollTop = els.boxContent.scrollTop;
+      renderQuestionList();
+      els.boxContent.scrollTop = scrollTop;
+      showToast("问题已删除");
+    } else {
+      replaceQuestion(response.data.question);
+      const scrollTop = els.boxContent.scrollTop;
+      renderQuestionList();
+      els.boxContent.scrollTop = scrollTop;
+      showToast("回答已删除");
+      const again = els.questionList.querySelector(
+        `.question-card[data-id="${questionId}"] [data-action="answer"]`,
+      );
+      if (again) again.focus({ preventScroll: true });
+    }
+  } else if (response.status === 401) {
+    els.confirmDialog.close();
+    await handleUnauthorized("view");
+  } else {
+    els.confirmDialog.close();
+    showToast(
+      response.status === 0 ? "网络开小差了，再试一次" : response.data?.message || "没有删除成功，再试一次",
+    );
   }
 }
 
@@ -1140,6 +1414,8 @@ function bindEvents() {
     if (state.site.owner) openStudio();
     else openAuth("studio");
   });
+  els.orderViewTab.addEventListener("click", () => setListView("order"));
+  els.branchViewTab.addEventListener("click", () => setListView("branch"));
 
   els.directTab.addEventListener("click", () => setAskMode("direct"));
   els.branchTab.addEventListener("click", () => setAskMode("branch"));
@@ -1206,6 +1482,35 @@ function bindEvents() {
     if (!question || !state.ownerList) return;
     if (target.dataset.action === "classify") openClassify(question);
     else if (target.dataset.action === "toggle-hidden") toggleQuestionHidden(question, target);
+    else if (target.dataset.action === "answer") openAnswerDialog(question);
+    else if (target.dataset.action === "delete-answer") openConfirm("delete-answer", question);
+    else if (target.dataset.action === "delete-question") openConfirm("delete-question", question);
+  });
+
+  els.answerForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    handleAnswerSubmit();
+  });
+  els.answerText.addEventListener("input", refreshAnswerUI);
+  els.answerText.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      els.answerForm.requestSubmit();
+    }
+  });
+  els.answerDialog.addEventListener("close", () => {
+    state.answer.questionId = null;
+    state.answer.saving = false;
+    els.answerText.value = "";
+    els.answerError.textContent = "";
+    els.answerSaveBtn.disabled = false;
+  });
+  els.confirmOkBtn.addEventListener("click", executeConfirm);
+  els.confirmCancelBtn.addEventListener("click", () => els.confirmDialog.close());
+  els.confirmDialog.addEventListener("close", () => {
+    state.confirm.type = null;
+    state.confirm.questionId = null;
+    state.confirm.saving = false;
   });
 
   els.gateOwnerBtn.addEventListener("click", () => {
@@ -1265,6 +1570,7 @@ function bindEvents() {
 function init() {
   bindEvents();
   renderSite();
+  renderListViewTabs();
   renderBranch();
   renderAskMode();
   refreshSite({ render: true }).catch(() => {});

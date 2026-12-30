@@ -9,6 +9,17 @@ export function createInitialState() {
   };
 }
 
+function normalizeAnswer(answer) {
+  if (!answer || typeof answer !== "object" || typeof answer.text !== "string" || !answer.text.trim()) {
+    return null;
+  }
+  return {
+    text: answer.text,
+    createdAt: typeof answer.createdAt === "string" ? answer.createdAt : null,
+    updatedAt: typeof answer.updatedAt === "string" ? answer.updatedAt : null,
+  };
+}
+
 export function normalizeState(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("数据文件内容无效");
@@ -23,7 +34,11 @@ export function normalizeState(input) {
       name: profileName,
       avatar: typeof input.profile?.avatar === "string" ? input.profile.avatar : null,
     },
-    questions: Array.isArray(input.questions) ? input.questions.filter((item) => item && typeof item === "object") : [],
+    questions: Array.isArray(input.questions)
+      ? input.questions
+          .filter((item) => item && typeof item === "object")
+          .map((item) => ({ ...item, answer: normalizeAnswer(item.answer) }))
+      : [],
   };
   const highestId = state.questions.reduce((max, item) => {
     const id = Number.isSafeInteger(item.id) ? item.id : 0;

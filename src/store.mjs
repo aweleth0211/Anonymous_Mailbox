@@ -23,8 +23,8 @@ export class JsonStore {
       const raw = await readFile(this.#file, "utf8");
       const parsed = JSON.parse(raw);
       this.#state = normalizeState(parsed);
-      // 旧版本默认名字带一个「O 」前缀；读到时顺手迁移成现在的默认名字。
-      if (parsed?.profile?.name !== this.#state.profile.name) {
+      // 旧版本默认名字带「O 」前缀、旧问题没有 answer 字段；读到时顺手迁移并写回。
+      if (JSON.stringify(parsed) !== JSON.stringify(this.#state)) {
         await this.#persist(this.#state);
       }
     } catch (error) {

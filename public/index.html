@@ -193,6 +193,10 @@
               </div>
               <span class="count-pill" id="listCount"></span>
             </div>
+            <div class="view-tabs" role="group" aria-label="查看方式">
+              <button class="view-tab is-active" id="orderViewTab" type="button" aria-pressed="true">按提问顺序查看</button>
+              <button class="view-tab" id="branchViewTab" type="button" aria-pressed="false">按分支查看</button>
+            </div>
             <div class="question-list" id="questionList"></div>
           </section>
         </main>
@@ -308,6 +312,51 @@
         <p class="form-error" id="classifyError" role="alert"></p>
         <div class="classify-footer" id="classifyFooter" hidden>
           <button class="text-btn" id="classifyToDirectBtn" type="button" hidden>改为自由提问</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 主包回答问题 -->
+    <dialog class="dialog" id="answerDialog" aria-labelledby="answerTitle">
+      <div class="sheet sheet--answer">
+        <button class="dialog-close" type="button" data-close-dialog aria-label="关闭">
+          <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+        </button>
+        <div class="dialog-heading">
+          <p class="eyebrow">主包回答</p>
+          <h2 id="answerTitle">写回答</h2>
+        </div>
+        <blockquote class="classify-quote answer-question" id="answerQuestion"></blockquote>
+        <form id="answerForm" novalidate>
+          <label class="sr-only" for="answerText">回答内容</label>
+          <textarea
+            class="answer-input"
+            id="answerText"
+            rows="6"
+            maxlength="1000"
+            placeholder="写下你的回答…"
+            spellcheck="false"
+          ></textarea>
+          <div class="answer-meta">
+            <span class="char-counter" id="answerCounter" aria-hidden="true">0 / 1000</span>
+          </div>
+          <p class="form-error" id="answerError" role="alert"></p>
+          <button class="primary-btn primary-btn--full" id="answerSaveBtn" type="submit">保存回答</button>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- 删除前确认 -->
+    <dialog class="dialog" id="confirmDialog" aria-labelledby="confirmTitle">
+      <div class="sheet sheet--confirm">
+        <div class="confirm-seal" aria-hidden="true">
+          <svg class="icon"><use href="#icon-alert"></use></svg>
+        </div>
+        <h2 id="confirmTitle">删除这个问题？</h2>
+        <p class="confirm-text" id="confirmText">问题和回答都会被删除，无法恢复。</p>
+        <div class="confirm-actions">
+          <button class="secondary-btn confirm-cancel" id="confirmCancelBtn" type="button">先不删</button>
+          <button class="primary-btn primary-btn--danger" id="confirmOkBtn" type="button">删除</button>
         </div>
       </div>
     </dialog>

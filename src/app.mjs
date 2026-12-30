@@ -23,6 +23,7 @@ const NODE_AUTH = Object.freeze({
 });
 
 export const MAX_QUESTION_LENGTH = 500;
+export const MAX_ANSWER_LENGTH = 1000;
 export const MAX_NAME_LENGTH = 24;
 export const MAX_AVATAR_BYTES = 500_000;
 export const MAX_BODY_BYTES = 1_500_000;
@@ -166,6 +167,9 @@ function publicQuestion(question) {
     text: question.text,
     mode: question.mode,
     path: [...question.path],
+    answer: question.answer
+      ? { text: question.answer.text, createdAt: question.answer.createdAt ?? null, updatedAt: question.answer.updatedAt ?? null }
+      : null,
   };
 }
 
@@ -176,6 +180,9 @@ function fullQuestion(question) {
     mode: question.mode,
     path: [...question.path],
     hidden: Boolean(question.hidden),
+    answer: question.answer
+      ? { text: question.answer.text, createdAt: question.answer.createdAt ?? null, updatedAt: question.answer.updatedAt ?? null }
+      : null,
     createdAt: question.createdAt,
     updatedAt: question.updatedAt ?? null,
   };
@@ -368,6 +375,7 @@ export function createApp({
           mode: data.mode,
           path: branchPath,
           hidden,
+          answer: null,
           createdAt: timestamp,
           updatedAt: null,
         };
@@ -388,7 +396,80 @@ export function createApp({
       );
     }
 
+    const adminAnswerMatch = /^\/api\/admin\/questions\/(\d+)\/answer$/.exec(pathname);
+    if (adminAnswerMatch && (method === "PUT" || method === "DELETE")) {
+      if (!owner) return apiError(401, "owner_required", "需要主包口令");
+      const id = Number(adminAnswerMatch[1]);
+
+      if (method === "DELETE") {
+        const result = await store.update((draft) => {
+          const question = draft.questions.find((item) => item.id === id);
+          if (!question) return { notFound: true };
+          if (question.answer) {
+            question.answer = null;
+            question.updatedAt = new Date(now()).toISOString();
+          }
+          return { question: fullQuestion(question), count: visibleCount(draft) };
+        });
+        if (result.notFound) return apiError(404, "question_not_found", "这条问题不见了");
+        return json({
+          ok: true,
+          question: result.question,
+          visibleCount: result.count,
+          threshold: UNLOCK_THRESHOLD,
+          unlocked: result.count >= UNLOCK_THRESHOLD,
+        });
+      }
+
+      const parsed = await readJson(request);
+      if (parsed.error) return parsed.error;
+      const text = cleanQuestionText(parsed.data.text);
+      if (!text) return apiError(400, "empty_answer", "还没有写下回答哦");
+      if (text.length > MAX_ANSWER_LENGTH) {
+        return apiError(400, "answer_too_long", `回答最多 ${MAX_ANSWER_LENGTH} 个字`);
+      }
+      const timestamp = new Date(now()).toISOString();
+      const result = await store.update((draft) => {
+        const question = draft.questions.find((item) => item.id === id);
+        if (!question) return { notFound: true };
+        if (question.answer) {
+          question.answer = { ...question.answer, text, updatedAt: timestamp };
+        } else {
+          question.answer = { text, createdAt: timestamp, updatedAt: null };
+        }
+        question.updatedAt = timestamp;
+        return { question: fullQuestion(question), count: visibleCount(draft) };
+      });
+      if (result.notFound) return apiError(404, "question_not_found", "这条问题不见了");
+      return json({
+        ok: true,
+        question: result.question,
+        visibleCount: result.count,
+        threshold: UNLOCK_THRESHOLD,
+        unlocked: result.count >= UNLOCK_THRESHOLD,
+      });
+    }
+
     const adminQuestionMatch = /^\/api\/admin\/questions\/(\d+)$/.exec(pathname);
+    if (adminQuestionMatch && method === "DELETE") {
+      if (!owner) return apiError(401, "owner_required", "需要主包口令");
+      const id = Number(adminQuestionMatch[1]);
+      const result = await store.update((draft) => {
+        const index = draft.questions.findIndex((item) => item.id === id);
+        if (index < 0) return { notFound: true };
+        draft.questions.splice(index, 1);
+        return { deletedId: id, count: visibleCount(draft) };
+      });
+      if (result.notFound) return apiError(404, "question_not_found", "这条问题不见了");
+      return json({
+        ok: true,
+        deletedId: result.deletedId,
+        visibleCount: result.count,
+        threshold: UNLOCK_THRESHOLD,
+        unlocked: result.count >= UNLOCK_THRESHOLD,
+      });
+    }
+
     if (adminQuestionMatch && method === "PATCH") {
       if (!owner) return apiError(401, "owner_required", "需要主包口令");
       const id = Number(adminQuestionMatch[1]);

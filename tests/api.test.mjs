@@ -7,6 +7,13 @@ import test from "node:test";
 import { createApp } from "../src/app.mjs";
 import { hashPasscode } from "../src/auth.mjs";
 import { JsonStore, MemoryStore } from "../src/store.mjs";
+import {
+  WEB_CRYPTO_AUTH,
+  hashPasscodeWeb,
+  verifyPasscodeWeb,
+  createSessionTokenWeb,
+  verifySessionTokenWeb,
+} from "../src/webauth.mjs";
 
 const PASSCODE = "test-passcode-7731";
 const PASSCODE_HASH = hashPasscode(PASSCODE);
@@ -189,7 +196,8 @@ test("会话签名、过期与退出", async () => {
   const { cookie } = await login(app);
 
   assert.equal((await json(await call(app, "/api/site", { cookie }))).owner, true);
-  const tampered = `${cookie.slice(0, -1)}${cookie.endsWith("a") ? "b" : "a"}`;
+  const signatureStart = cookie.indexOf(".") + 1;
+  const tampered = `${cookie.slice(0, signatureStart)}${cookie[signatureStart] === "A" ? "B" : "A"}${cookie.slice(signatureStart + 1)}`;
   assert.equal((await json(await call(app, "/api/site", { cookie: tampered }))).owner, false);
   assert.equal((await json(await call(app, "/api/site", { cookie: "mailbox_session=garbage.value" }))).owner, false);
 
@@ -362,6 +370,102 @@ test("公开问题达到 6 条后，主包归类结果会立即反映在访客�
   assert.equal(publicData.questions.length, 6);
 });
 
+test("仅主包可回答问题、修改回答、删除回答和删除问题；访客能看到公开回答但看不到隐藏回答", async () => {
+  const { app, store } = createTestApp();
+  for (let index = 1; index <= 6; index += 1) {
+    await submit(app, `等待回答的公开问题 ${index}`, ["A", "A1"]);
+  }
+  await submit(app, HIDDEN_TEXT, ["B", "B1"], true);
+
+  // 未登录访客不能回答、删除回答或删除问题。
+  for (const [endpoint, method, body] of [
+    ["/api/admin/questions/1/answer", "PUT", { text: "路人乱答" }],
+    ["/api/admin/questions/1/answer", "DELETE", undefined],
+    ["/api/admin/questions/1", "DELETE", undefined],
+  ]) {
+    assert.equal((await call(app, endpoint, { method, body })).status, 401);
+  }
+
+  const cookie = await loginCookie(app);
+  assert.equal((await call(app, "/api/questions")).status, 200);
+
+  let response = await call(app, "/api/admin/questions/1/answer", {
+    method: "PUT",
+    cookie,
+    body: { text: "  第一条来自主包的回答。  " },
+  });
+  assert.equal(response.status, 200);
+  let data = await json(response);
+  assert.equal(data.question.answer.text, "第一条来自主包的回答。");
+  assert.ok(data.question.answer.createdAt);
+  assert.equal(data.question.answer.updatedAt, null);
+  const answerCreatedAt = data.question.answer.createdAt;
+
+  let publicData = await json(await call(app, "/api/questions"));
+  assert.equal(publicData.questions.find((question) => question.id === 1).answer.text, "第一条来自主包的回答。");
+  assert.equal(publicData.questions.find((question) => question.id === 2).answer, null);
+
+  response = await call(app, "/api/admin/questions/1/answer", {
+    method: "PUT",
+    cookie,
+    body: { text: "修改后的回答。\n第二行也保留。" },
+  });
+  data = await json(response);
+  assert.equal(data.question.answer.createdAt, answerCreatedAt, "修改回答保留原发布时间");
+  assert.ok(data.question.answer.updatedAt);
+  assert.match(data.question.answer.text, /第二行也保留/);
+
+  // 给隐藏的 B1 问题写回答：主包能看到，访客的公开接口仍然完全看不到。
+  response = await call(app, "/api/admin/questions/7/answer", {
+    method: "PUT",
+    cookie,
+    body: { text: "给悄悄话的私密回答" },
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await json(response)).question.answer.text, "给悄悄话的私密回答");
+  publicData = await json(await call(app, "/api/questions"));
+  assert.equal(JSON.stringify(publicData).includes("给悄悄话的私密回答"), false);
+  const ownerData = await json(await call(app, "/api/questions", { cookie }));
+  assert.equal(ownerData.questions.find((question) => question.id === 7).answer.text, "给悄悄话的私密回答");
+
+  for (const [endpoint, method, body, expected] of [
+    ["/api/admin/questions/1/answer", "PUT", { text: "   " }, 400],
+    ["/api/admin/questions/1/answer", "PUT", { text: "回".repeat(1001) }, 400],
+    ["/api/admin/questions/999/answer", "PUT", { text: "找不到的问题" }, 404],
+    ["/api/admin/questions/999/answer", "DELETE", undefined, 404],
+  ]) {
+    response = await call(app, endpoint, { method, cookie, body });
+    assert.equal(response.status, expected, JSON.stringify(body));
+  }
+
+  response = await call(app, "/api/admin/questions/1/answer", { method: "DELETE", cookie });
+  assert.equal(response.status, 200);
+  assert.equal((await json(response)).question.answer, null);
+  publicData = await json(await call(app, "/api/questions"));
+  assert.equal(publicData.questions.find((question) => question.id === 1).answer, null);
+
+  // 删除公开问题：公开数量从 6 变 5，访客重新上锁；隐藏问题不受影响。
+  response = await call(app, "/api/admin/questions/1", { method: "DELETE", cookie });
+  assert.equal(response.status, 200);
+  data = await json(response);
+  assert.equal(data.deletedId, 1);
+  assert.equal(data.visibleCount, 5);
+  assert.equal(data.unlocked, false);
+  assert.equal((await call(app, "/api/questions")).status, 423);
+
+  // 删除隐藏问题不改变公开数量；删除不存在的或重复删除返回 404。
+  response = await call(app, "/api/admin/questions/7", { method: "DELETE", cookie });
+  data = await json(response);
+  assert.equal(data.visibleCount, 5);
+  assert.equal((await call(app, "/api/admin/questions/7", { method: "DELETE", cookie })).status, 404);
+  assert.equal((await call(app, "/api/admin/questions/999", { method: "DELETE", cookie })).status, 404);
+
+  const state = await store.read();
+  assert.equal(state.questions.length, 5);
+  assert.equal(state.nextQuestionId, 8, "删除问题不会复用旧编号");
+  assert.equal(state.questions.some((question) => question.id === 1 || question.id === 7), false);
+});
+
 test("登录暴力尝试与匿名投稿都有频率限制", async () => {
   const clock = { value: Date.now() };
   const limited = createTestApp({
@@ -458,6 +562,21 @@ test("信任代理时，https 登录 Cookie 带 Secure", async () => {
   assert.match(response.headers.get("set-cookie"), /; Secure$/);
 });
 
+test("Worker 用 Web Crypto 的 PBKDF2 口令哈希与 HMAC 会话可用且会拒绝错误输入", async () => {
+  const hash = await hashPasscodeWeb(PASSCODE);
+  assert.match(hash, /^pbkdf2_sha256\$5000\$/);
+  assert.equal(await verifyPasscodeWeb(PASSCODE, hash), true);
+  assert.equal(await verifyPasscodeWeb("wrong-passcode", hash), false);
+  assert.equal(await verifyPasscodeWeb(PASSCODE, `${hash}x`), false);
+
+  const token = await createSessionTokenWeb(SECRET, 2_000_000_000_000);
+  assert.equal((await verifySessionTokenWeb(token, SECRET, 2_000_000_000_500)).sub, "owner");
+  assert.equal(await verifySessionTokenWeb(token, SECRET, 2_000_000_000_000 + 7 * 24 * 60 * 60 * 1000 + 1000), null);
+  assert.equal(await verifySessionTokenWeb(token, `${SECRET}different`, 2_000_000_000_500), null);
+  assert.equal(await verifySessionTokenWeb(`${token}A`, SECRET, 2_000_000_000_500), null);
+  assert.equal((await WEB_CRYPTO_AUTH.verifyPasscode(PASSCODE, hash)), true);
+});
+
 test("JSON 存储可重启恢复，并按顺序处理并发更新", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "mailbox-store-"));
   const file = path.join(dir, "mailbox.json");
@@ -490,15 +609,26 @@ test("旧数据里的默认名字「O 海落云暖暮」会自动迁移为「海
   try {
     const legacy = {
       version: 1,
-      nextQuestionId: 1,
+      nextQuestionId: 2,
       profile: { name: "O 海落云暖暮", avatar: null },
-      questions: [],
+      questions: [
+        {
+          id: 1,
+          text: "没有 answer 字段的旧问题",
+          mode: "direct",
+          path: [],
+          hidden: false,
+          createdAt: "2026-12-30T09:33:56.827Z",
+          updatedAt: null,
+        },
+      ],
     };
     await writeFile(file, JSON.stringify(legacy), "utf8");
     const store = await new JsonStore(file).init();
     assert.equal((await store.read()).profile.name, "海落云暖暮");
     const persisted = JSON.parse(await readFile(file, "utf8"));
     assert.equal(persisted.profile.name, "海落云暖暮", "迁移会同时写回数据文件");
+    assert.equal(persisted.questions[0].answer, null, "旧问题会自动补上 answer: null");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

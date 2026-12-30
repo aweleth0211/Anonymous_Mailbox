@@ -24,6 +24,8 @@ const B1_PUBLIC_Q = "公开的烦恼也想被听见";
 const A1_Q = "我打喷最近有点迷茫，想请教一下。";
 const C2_Q = "想聊聊认真生活这件事。";
 const D5_Q = "主播读这个：今天也要开心呀。";
+const ANSWER_TEXT = "谢谢邀请，下次一定来！";
+const UPDATED_ANSWER_TEXT = "谢谢邀请，下次一定来！\n记得提前叫我。";
 
 // 独立于业务代码的第二份文案表，用来避免“同源测试”漏掉错字。
 const EXPECTED_BRANCHES = [
@@ -237,6 +239,12 @@ async function runResponsiveChecks(browser, baseUrl) {
     assert.equal(cardOverflow.some(Boolean), false, `${viewport.name}: 问题卡片超出屏幕`);
     if (["320", "430", "desktop"].includes(viewport.name)) {
       await page.screenshot({ path: path.join(SHOTS, `responsive-${viewport.name}-list.png`) });
+    }
+    await page.click("#branchViewTab");
+    await page.waitForSelector("#questionList .question-group");
+    await noHorizontalOverflow(page, `${viewport.name} 按分支查看列表`);
+    if (["320", "430"].includes(viewport.name)) {
+      await page.screenshot({ path: path.join(SHOTS, `responsive-${viewport.name}-list-branch.png`) });
     }
     assert.deepEqual(errors, [], `${viewport.name}: 页面脚本错误`);
     await context.close();
@@ -556,6 +564,47 @@ async function main() {
     await page.waitForSelector('#questionList[aria-busy="false"] .question-card');
     log("提问页 ⇄ 查看页切换正常");
 
+    assert.equal(
+      (await page.locator(".view-tab").allInnerTexts()).map((text) => text.trim()).join("|"),
+      "按提问顺序查看|按分支查看",
+    );
+    assert.equal(await page.locator("#orderViewTab").getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator("#branchViewTab").getAttribute("aria-pressed"), "false");
+    let guestIds = await page
+      .locator("#questionList .question-card")
+      .evaluateAll((cards) => cards.map((card) => Number(card.dataset.id)));
+    assert.deepEqual(guestIds, [1, 2, 4, 5, 6, 7], "按提问顺序查看应为从早到晚的 #01 → #07（隐藏问题除外）");
+
+    await page.click("#branchViewTab");
+    await page.waitForSelector("#questionList .question-group");
+    assert.equal(await page.locator("#orderViewTab").getAttribute("aria-pressed"), "false");
+    assert.equal(await page.locator("#branchViewTab").getAttribute("aria-pressed"), "true");
+    const guestGroups = await page.locator("#questionList .question-group").evaluateAll((groups) =>
+      groups.map((group) => ({
+        key: group.dataset.group,
+        label: group.querySelector(".question-group__label").textContent.trim(),
+        count: group.querySelector(".question-group__count").textContent.trim(),
+        ids: [...group.querySelectorAll(".question-card")].map((card) => Number(card.dataset.id)),
+      })),
+    );
+    assert.deepEqual(guestGroups, [
+      { key: "A", label: "当然是斯普拉遁相关", count: "2 条", ids: [5, 2] },
+      { key: "B", label: "对主包个人感兴趣", count: "1 条", ids: [4] },
+      { key: "C", label: "或许是一些严肃的话题", count: "1 条", ids: [6] },
+      { key: "D", label: "嘎达嘎达", count: "1 条", ids: [7] },
+      { key: "direct", label: "自由提问", count: "1 条", ids: [1] },
+    ]);
+    assert.equal((await page.locator("#questionList").innerText()).includes("归入方向"), false);
+    await screenshot("06b-guest-list-branch.png");
+
+    await page.click("#orderViewTab");
+    await page.waitForFunction(() => document.querySelector("#questionList .question-group") === null);
+    guestIds = await page
+      .locator("#questionList .question-card")
+      .evaluateAll((cards) => cards.map((card) => Number(card.dataset.id)));
+    assert.deepEqual(guestIds, [1, 2, 4, 5, 6, 7]);
+    log("访客查看方式：按提问顺序从早到晚 / 按分支分组（A→B→C→D→自由提问，组内按小方向与编号）");
+
     await runResponsiveChecks(browser, baseUrl);
     // 响应式检查新建了页面/上下文，但主页面保持不变。
     assert.equal(await page.locator("#listPanel").isVisible(), true);
@@ -760,6 +809,149 @@ async function main() {
     assert.equal(await page.locator("#questionList .question-card").count(), 7);
     assert.equal(await publicB1Card().locator(".visibility-toggle").getAttribute("aria-checked"), "true");
     log("门槛里的「主包入口」也可用口令直接查看全部问题（含低于 6 条时）");
+
+    /* -------------------- 主包：回答、修改回答、删除回答 -------------------- */
+
+    const answeredCard = () => page.locator('#questionList .question-card[data-id="2"]');
+    assert.equal(await answeredCard().locator(".answer-box").count(), 0);
+    assert.match(await answeredCard().locator('[data-action="answer"]').innerText(), /写回答/);
+    assert.match(await answeredCard().locator('[data-action="delete-question"]').innerText(), /删除/);
+    await answeredCard().locator('[data-action="answer"]').click();
+    await page.waitForFunction(() => document.querySelector("#answerDialog").open);
+    assert.equal((await page.locator("#answerTitle").innerText()).trim(), "写回答");
+    assert.match(await page.locator("#answerQuestion").innerText(), /主包能不能陪我玩/);
+    assert.equal(await page.locator("#answerSaveBtn").isDisabled(), true, "空回答不能保存");
+    await page.fill("#answerText", ANSWER_TEXT);
+    assert.equal((await page.locator("#answerCounter").innerText()).trim(), `${ANSWER_TEXT.length} / 1000`);
+    await screenshot("13-answer-dialog.png");
+    await page.click("#answerSaveBtn");
+    await waitForClosed("#answerDialog");
+    await waitForToast("回答已发布");
+    await page.waitForFunction(
+      ([id, text]) => document.querySelector(`.question-card[data-id="${id}"] .answer-box__text`)?.textContent === text,
+      ["2", ANSWER_TEXT],
+    );
+    assert.equal((await answeredCard().locator(".answer-box__head").innerText()).trim(), "主包的回答");
+    assert.match(await answeredCard().locator('[data-action="answer"]').innerText(), /改回答/);
+    assert.match(await answeredCard().locator('[data-action="delete-answer"]').innerText(), /删除回答/);
+
+    await answeredCard().locator('[data-action="answer"]').click();
+    await page.waitForFunction(() => document.querySelector("#answerDialog").open);
+    assert.equal((await page.locator("#answerTitle").innerText()).trim(), "改回答");
+    assert.equal(await page.locator("#answerText").inputValue(), ANSWER_TEXT);
+    assert.equal((await page.locator("#answerSaveBtn").innerText()).trim(), "保存修改");
+    await page.fill("#answerText", UPDATED_ANSWER_TEXT);
+    await page.click("#answerSaveBtn");
+    await waitForClosed("#answerDialog");
+    await waitForToast("回答已更新");
+    await page.waitForFunction(
+      ([id, text]) => document.querySelector(`.question-card[data-id="${id}"] .answer-box__text`)?.textContent === text,
+      ["2", UPDATED_ANSWER_TEXT],
+    );
+    await screenshot("14-owner-answered.png");
+    log("主包回答：写回答 → 修改回答（保留换行）→ 列表中显示「主包的回答」");
+
+    // 暂时公开第二条 B1，让访客 API 与真实访客浏览器都看到已回答的公开问题。
+    await publicB1Card().locator(".visibility-toggle").click();
+    await waitForToast("重新公开啦");
+    await waitForSite((value) => value.visibleCount === 6);
+    const publicWithAnswer = await guestQuestions();
+    assert.equal(publicWithAnswer.status, 200);
+    assert.equal(
+      publicWithAnswer.data.questions.find((question) => question.id === 2).answer.text,
+      UPDATED_ANSWER_TEXT,
+    );
+    const guestContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      locale: "zh-CN",
+      reducedMotion: "reduce",
+    });
+    const guestPage = await guestContext.newPage();
+    await guestPage.goto(baseUrl, { waitUntil: "networkidle" });
+    await guestPage.click("#openBoxBtn");
+    await guestPage.click("#viewToggleBtn");
+    await guestPage.waitForSelector('#questionList[aria-busy="false"] .question-card');
+    const guestAnsweredCard = guestPage.locator('#questionList .question-card[data-id="2"]');
+    assert.equal((await guestAnsweredCard.locator(".answer-box__head").innerText()).trim(), "主包的回答");
+    assert.equal(await guestAnsweredCard.locator(".answer-box__text").textContent(), UPDATED_ANSWER_TEXT);
+    assert.equal(await guestPage.locator('[data-action="answer"]').count(), 0);
+    assert.equal(await guestPage.locator('[data-action="delete-answer"]').count(), 0);
+    assert.equal(await guestPage.locator('[data-action="delete-question"]').count(), 0);
+    await guestPage.screenshot({ path: path.join(SHOTS, "15-guest-sees-answer.png") });
+    await guestContext.close();
+    log("访客 API 与访客浏览器都能看到公开问题的回答，且没有回答/删除管理入口");
+
+    await publicB1Card().locator(".visibility-toggle").click();
+    await waitForToast("已经藏好啦");
+    await waitForSite((value) => value.visibleCount === 5);
+
+    // 删除回答：先取消确认，确认内容仍在；再次确认后回答消失。
+    await answeredCard().locator('[data-action="delete-answer"]').click();
+    await page.waitForFunction(() => document.querySelector("#confirmDialog").open);
+    assert.equal((await page.locator("#confirmTitle").innerText()).trim(), "删除这条回答？");
+    assert.match(await page.locator("#confirmText").innerText(), /问题本身会保留/);
+    await page.click("#confirmCancelBtn");
+    await waitForClosed("#confirmDialog");
+    assert.equal(await answeredCard().locator(".answer-box").count(), 1, "取消后回答应保留");
+    await answeredCard().locator('[data-action="delete-answer"]').click();
+    await page.waitForFunction(() => document.querySelector("#confirmDialog").open);
+    await page.click("#confirmOkBtn");
+    await waitForClosed("#confirmDialog");
+    await waitForToast("回答已删除");
+    await page.waitForFunction((id) => !document.querySelector(`.question-card[data-id="${id}"] .answer-box`), "2");
+    assert.match(await answeredCard().locator('[data-action="answer"]').innerText(), /写回答/);
+    const ownerAfterAnswerDelete = await page.evaluate(async () => (await (await fetch("/api/questions")).json()));
+    assert.equal(ownerAfterAnswerDelete.questions.find((question) => question.id === 2).answer, null);
+    log("删除回答：可取消、确认后回答消失，问题本身保留");
+
+    // 删除问题：先取消一次，再确认删除 #07；问题和回答一并移除且总数减少。
+    const deleteTarget = () => page.locator('#questionList .question-card[data-id="7"]');
+    assert.equal(await deleteTarget().count(), 1);
+    await deleteTarget().locator('[data-action="delete-question"]').click();
+    await page.waitForFunction(() => document.querySelector("#confirmDialog").open);
+    assert.equal((await page.locator("#confirmTitle").innerText()).trim(), "删除这个问题？");
+    assert.match(await page.locator("#confirmText").innerText(), /问题和回答都会被删除/);
+    await page.click("#confirmCancelBtn");
+    await waitForClosed("#confirmDialog");
+    assert.equal(await deleteTarget().count(), 1, "取消后问题应保留");
+    await deleteTarget().locator('[data-action="delete-question"]').click();
+    await page.waitForFunction(() => document.querySelector("#confirmDialog").open);
+    await page.click("#confirmOkBtn");
+    await waitForClosed("#confirmDialog");
+    await waitForToast("问题已删除");
+    await page.waitForFunction(() => !document.querySelector('.question-card[data-id="7"]'));
+    assert.equal(await page.locator("#questionList .question-card").count(), 6);
+    assert.equal((await site()).visibleCount, 4, "删除一条公开问题后公开数量从 5 变为 4");
+    assert.equal((await guestQuestions()).status, 423);
+    log("删除问题：可取消、确认后问题永久移除，数量门槛实时更新");
+
+    // 主包同样可以在两种查看方式间切换；分组时隐藏问题也按分支显示。
+    await page.click("#branchViewTab");
+    await page.waitForSelector("#questionList .question-group");
+    const ownerGroups = await page.locator("#questionList .question-group").evaluateAll((groups) =>
+      groups.map((group) => ({
+        key: group.dataset.group,
+        label: group.querySelector(".question-group__label").textContent.trim(),
+        count: group.querySelector(".question-group__count").textContent.trim(),
+        ids: [...group.querySelectorAll(".question-card")].map((card) => Number(card.dataset.id)),
+      })),
+    );
+    assert.deepEqual(ownerGroups, [
+      { key: "A", label: "当然是斯普拉遁相关", count: "2 条", ids: [5, 2] },
+      { key: "B", label: "对主包个人感兴趣", count: "2 条", ids: [3, 4] },
+      { key: "C", label: "或许是一些严肃的话题", count: "2 条", ids: [1, 6] },
+    ]);
+    assert.equal(await page.locator("#questionList .question-card").count(), 6);
+    await screenshot("16-owner-branch-view.png");
+    await page.click("#orderViewTab");
+    await page.waitForFunction(() => document.querySelector("#questionList .question-group") === null);
+    const ownerOrderedIds = await page
+      .locator("#questionList .question-card")
+      .evaluateAll((cards) => cards.map((card) => Number(card.dataset.id)));
+    assert.deepEqual(ownerOrderedIds, [1, 2, 3, 4, 5, 6]);
+    log("主包查看方式：按分支分组包含隐藏问题，按提问顺序从早到晚排列且切换即时生效");
 
     // 连续 5 次输错：前 4 次是普通错误提示，第 5 次关闭口令框并弹出指定警告。
     await page.click("#profileButton");
