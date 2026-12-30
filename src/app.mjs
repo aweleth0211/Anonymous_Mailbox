@@ -9,12 +9,18 @@ import {
 import {
   SESSION_COOKIE,
   clearedSessionCookie,
-  createSessionToken,
+  createSessionToken as createNodeSessionToken,
   parseCookieHeader,
   sessionCookie,
-  verifyPasscode,
-  verifySessionToken,
+  verifyPasscode as verifyNodePasscode,
+  verifySessionToken as verifyNodeSessionToken,
 } from "./auth.mjs";
+
+const NODE_AUTH = Object.freeze({
+  verifyPasscode: verifyNodePasscode,
+  createSessionToken: createNodeSessionToken,
+  verifySessionToken: verifyNodeSessionToken,
+});
 
 export const MAX_QUESTION_LENGTH = 500;
 export const MAX_NAME_LENGTH = 24;
@@ -190,9 +196,13 @@ export function createApp({
   trustProxy = false,
   now = () => Date.now(),
   limits = {},
+  auth = NODE_AUTH,
 }) {
   if (!store) throw new Error("createApp 需要 store");
-  if (typeof passcodeHash !== "string" || !passcodeHash.startsWith("scrypt$")) {
+  if (
+    typeof passcodeHash !== "string" ||
+    (!passcodeHash.startsWith("scrypt$") && !passcodeHash.startsWith("pbkdf2_sha256$"))
+  ) {
     throw new Error("OWNER_PASSCODE_HASH 缺失或格式错误");
   }
   if (typeof sessionSecret !== "string" || sessionSecret.length < 32) {
@@ -208,16 +218,16 @@ export function createApp({
     windowMs: limits.submitWindowMs ?? 10 * 60 * 1000,
   });
 
-  function isOwner(request) {
+  async function isOwner(request) {
     const cookies = parseCookieHeader(request.headers.get("cookie"));
-    return Boolean(verifySessionToken(cookies[SESSION_COOKIE], sessionSecret, now()));
+    return Boolean(await auth.verifySessionToken(cookies[SESSION_COOKIE], sessionSecret, now()));
   }
 
   async function route(request) {
     const url = new URL(request.url);
     const pathname = url.pathname.replace(/\/+$/, "") || "/";
     const method = request.method.toUpperCase();
-    const owner = isOwner(request);
+    const owner = await isOwner(request);
     const ip = clientAddress(request, trustProxy);
 
     if (method === "GET" && pathname === "/api/health") {
@@ -256,7 +266,7 @@ export function createApp({
       if (typeof passcode !== "string" || passcode.length === 0 || passcode.length > 128) {
         return apiError(400, "invalid_passcode", "请输入口令");
       }
-      if (!verifyPasscode(passcode, passcodeHash)) {
+      if (!(await auth.verifyPasscode(passcode, passcodeHash))) {
         loginLimiter.consume(ip, now());
         await new Promise((resolve) => setTimeout(resolve, 180));
         const afterFailure = loginLimiter.check(ip, now());
@@ -272,7 +282,7 @@ export function createApp({
         return apiError(401, "wrong_passcode", "口令不对，再想想");
       }
       loginLimiter.reset(ip);
-      const token = createSessionToken(sessionSecret, now());
+      const token = await auth.createSessionToken(sessionSecret, now());
       const response = json({ owner: true });
       response.headers.set(
         "Set-Cookie",
